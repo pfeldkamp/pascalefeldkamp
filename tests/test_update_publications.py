@@ -1,0 +1,151 @@
+import json
+import re
+
+import pytest
+import requests
+import update_publications as up
+
+
+def work(title="A Title", year="2026", doi="10.1/x", type_="journal-article", journal="A Journal"):
+    return {
+        "title": {"title": {"value": title}} if title else None,
+        "publication-date": {"year": {"value": year}} if year else None,
+        "external-ids": {"external-id": [
+            {"external-id-type": "doi", "external-id-value": doi}] if doi else []},
+        "url": None,
+        "type": type_,
+        "journal-title": {"value": journal} if journal else None,
+    }
+
+
+def test_complete_record_has_no_missing_fields():
+    assert up.missing_fields(up.pick_version([work()])) == []
+
+
+def test_all_missing_fields_are_named_in_order():
+    pub = up.pick_version([work(None, None, None, None, None)])
+    assert up.missing_fields(pub) == ["title", "year", "url", "type", "journal title"]
+
+
+@pytest.mark.parametrize("field,value,name", [
+    ("year", "26", "year"), ("url", "ftp://x", "url"), ("title", "  ", "title")])
+def test_malformed_values_count_as_missing(field, value, name):
+    pub = up.pick_version([work()]) | {field: value}
+    assert up.missing_fields(pub) == [name]
+
+
+def test_other_type_is_valid():
+    assert up.missing_fields(up.pick_version([work(type_="other")])) == []
+
+
+def test_complete_version_wins_over_incomplete_first_version():
+    assert up.pick_version([work(journal=None), work(journal="J")])["journal_title"] == "J"
+
+
+def test_first_version_wins_when_both_are_complete():
+    assert up.pick_version([work("First"), work("Second")])["title"] == "First"
+
+
+def test_split_valid_keeps_url_of_untitled_record():
+    pubs = [up.pick_version([work()]), up.pick_version([work(title=None)])]
+    valid, incomplete = up.split_valid(pubs)
+    assert len(valid) == 1
+    assert incomplete == [{"title": "", "url": "https://doi.org/10.1/x", "missing": ["title"]}]
+
+
+@pytest.mark.parametrize("raw", [
+    "10.1/x", "https://doi.org/10.1/x", "http://dx.doi.org/10.1/x",
+    "https://dx.doi.org/10.1/x", "doi:10.1/x", "DOI: 10.1/x",
+    "doi.org/10.1/x", "https://www.doi.org/10.1/x", "DOI 10.1/x"])
+def test_doi_formats(raw):
+    assert up.normalize_doi(raw) == "10.1/x"
+
+
+class Response:
+    def __init__(self, data): self.data = data
+    def raise_for_status(self): pass
+    def json(self): return self.data
+
+
+def test_fetch_raises_when_orcid_returns_no_works(monkeypatch):
+    monkeypatch.setattr(up.requests, "get", lambda *a, **k: Response({"group": []}))
+    with pytest.raises(up.UpdateError, match="no publications"):
+        up.fetch_publications()
+
+
+def test_fetch_raises_when_orcid_is_unreachable(monkeypatch):
+    def fail(*a, **k): raise requests.ConnectionError("down")
+    monkeypatch.setattr(up.requests, "get", fail)
+    with pytest.raises(up.UpdateError, match="ORCID"):
+        up.fetch_publications()
+
+
+PAGE = "top\n<!-- START PUBLICATIONS -->\nold\n<!-- END PUBLICATIONS -->\nbottom"
+
+
+@pytest.mark.parametrize("raw", ["Mining & <Digital>", "Mining &amp; &lt;Digital&gt;"])
+def test_text_is_escaped_once(raw):
+    html = up.build_html([up.pick_version([work(title=raw, journal=raw)])])
+    assert html.count("Mining &amp; &lt;Digital&gt;") == 2
+    assert "&amp;amp;" not in html
+
+
+def test_update_page_keeps_backslashes_and_surroundings(tmp_path):
+    page = tmp_path / "p.html"
+    page.write_text(PAGE, encoding="utf8")
+    up.update_page(r"new \d \1", str(page))
+    text = page.read_text(encoding="utf8")
+    assert r"new \d \1" in text and "old" not in text
+    assert text.startswith("top\n") and text.endswith("\nbottom")
+
+
+def test_update_page_raises_without_markers(tmp_path):
+    page = tmp_path / "p.html"
+    page.write_text("no markers", encoding="utf8")
+    with pytest.raises(up.UpdateError, match="markers"):
+        up.update_page("new", str(page))
+    assert page.read_text(encoding="utf8") == "no markers"
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "publications.html").write_text(PAGE, encoding="utf8")
+    return tmp_path
+
+
+def run_main(site, monkeypatch, pubs):
+    monkeypatch.setattr(up, "fetch_publications", lambda: pubs)
+    code = up.main(["--problems-file", "out.json"])
+    return code, json.loads((site / "out.json").read_text(encoding="utf8"))
+
+
+def test_main_publishes_valid_and_reports_incomplete(site, monkeypatch):
+    pubs = [up.pick_version([work("Good")]), up.pick_version([work("Bad", journal=None)])]
+    code, problems = run_main(site, monkeypatch, pubs)
+    page = (site / "publications.html").read_text(encoding="utf8")
+    assert code == 0 and "Good" in page and "Bad" not in page
+    assert problems["error"] is None
+    assert problems["incomplete"][0]["missing"] == ["journal title"]
+    stamp = (site / "last_checked.txt").read_text(encoding="utf8").strip()
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", stamp)
+
+
+def test_main_leaves_page_unchanged_when_nothing_is_valid(site, monkeypatch):
+    code, problems = run_main(site, monkeypatch, [up.pick_version([work(journal=None)])])
+    assert code == 1
+    assert "no valid publications" in problems["error"]
+    assert len(problems["incomplete"]) == 1
+    assert (site / "publications.html").read_text(encoding="utf8") == PAGE
+    assert not (site / "last_checked.txt").exists()
+
+
+def test_url_query_is_not_corrupted():
+    pub = up.pick_version([work()]) | {"url": "https://x.org/?a=1&copy=2"}
+    assert 'href="https://x.org/?a=1&amp;copy=2"' in up.build_html([pub])
+
+
+@pytest.mark.parametrize("raw", [" ", "not a doi"])
+def test_unusable_doi_falls_back_to_record_url(raw):
+    record = work(doi=raw) | {"url": {"value": "https://pure.au.dk/1"}}
+    assert up.pick_version([record])["url"] == "https://pure.au.dk/1"
