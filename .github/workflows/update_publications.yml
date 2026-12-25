@@ -2,13 +2,31 @@ name: Update Publications from ORCID
 
 on:
   schedule:
-    - cron: "0 0 * * 1" # every Monday at midnight
+    - cron: "0 0 * * 1" # every Monday at midnight UTC
   workflow_dispatch:
+    inputs:
+      test_notification:
+        description: Only send a test notification to the client
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  issues: write
+
+concurrency: update-publications
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 jobs:
   update:
+    if: github.ref == 'refs/heads/main' && !inputs.test_notification
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -18,4 +36,47 @@ jobs:
 
       - run: pip install requests
 
-      - run: python update_publications.py
+      - name: Update the page
+        run: python update_publications.py --problems-file "$RUNNER_TEMP/problems.json"
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add publications.html last_checked.txt
+          git commit -m "Update publications from ORCID"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      # Commits made with the built-in token do not trigger a Pages build.
+      - name: Request a Pages rebuild
+        run: gh api --method POST "repos/$GH_REPO/pages/builds"
+
+      # The builds API can report the wrong commit, so check the live site.
+      - name: Wait for the live site
+        env:
+          SITE: https://pfeldkamp.github.io/pascalefeldkamp
+        run: |
+          expected=$(cat last_checked.txt)
+          for _ in $(seq 40); do
+            live=$(curl -fsS "$SITE/last_checked.txt?t=$(date +%s)" || true)
+            if [ "$live" = "$expected" ]; then echo "Live."; exit 0; fi
+            sleep 30
+          done
+          echo "::error::The live site did not update within 20 minutes."
+          exit 1
+
+      - name: Report problems
+        if: ${{ !cancelled() }}
+        run: >
+          python report_problems.py
+          --problems-file "$RUNNER_TEMP/problems.json"
+          --status "${{ job.status }}"
+          --run-url "$RUN_URL"
+
+  test-notification:
+    if: github.ref == 'refs/heads/main' && inputs.test_notification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 report_problems.py --test --run-url "$RUN_URL"
