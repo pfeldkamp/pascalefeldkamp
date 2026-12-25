@@ -1,9 +1,16 @@
-import requests
+import argparse
+import html
+import json
 import re
+import sys
 from collections import defaultdict
+from datetime import datetime, timezone
+
+import requests
 
 ORCID = "0000-0002-2434-4268"
 HTML_FILE = "publications.html"
+LAST_CHECKED_FILE = "last_checked.txt"
 
 API = f"https://pub.orcid.org/v3.0/{ORCID}/works"
 
@@ -127,6 +134,11 @@ def fetch_publications():
 
 # --- rendering ---
 
+def escape_text(value):
+    """Escape for HTML once, even if ORCID already holds escaped text."""
+    return html.escape(html.unescape(value))
+
+
 def build_html(publications):
     years = defaultdict(list)
 
@@ -134,18 +146,18 @@ def build_html(publications):
         years[pub["year"]].append(pub)
 
 
-    html = []
+    parts = []
 
     for year in sorted(years.keys(), reverse=True):
 
-        html.append(f"""
+        parts.append(f"""
 <div id="content_breaker">
     <h3>{year}</h3>
 </div>
 """)
 
         for pub in years[year]:
-            title = pub["title"]
+            title = escape_text(pub["title"])
 
             # add emoji
             if pub["type"].lower() == "conference paper":
@@ -165,16 +177,12 @@ def build_html(publications):
             else:
                 use_emoji = "📝 "
 
-            if pub["url"]:
-                title_html = f'<a href="{pub["url"]}">"{title}"</a>'
-                link = f'<a href="{pub["url"]}">{pub["type"]}</a>'
-            else:
-                title_html = title
-                link = pub["type"]
-            if pub["journal_title"]:
-                link += f', <em>{pub["journal_title"]}</em>'
+            url = html.escape(pub["url"])
+            title_html = f'<a href="{url}">"{title}"</a>'
+            link = f'<a href="{url}">{escape_text(pub["type"])}</a>'
+            link += f', <em>{escape_text(pub["journal_title"])}</em>'
 
-            html.append(f"""
+            parts.append(f"""
 <div class="row">
     <div class="col-md-10 mx-auto">
         <h6> {use_emoji}{title_html}</h6>
@@ -185,37 +193,52 @@ def build_html(publications):
 </div>
 """)
 
-    return "\n".join(html)
+    return "\n".join(parts)
 
 
 # --- file update ---
 
-def update_page(new_html):
-    with open(HTML_FILE, encoding="utf8") as f:
+def update_page(new_html, path=HTML_FILE):
+    with open(path, encoding="utf8") as f:
         page = f.read()
 
-    updated = re.sub(
+    block = f"<!-- START PUBLICATIONS -->\n{new_html}\n<!-- END PUBLICATIONS -->"
+    # A function replacement keeps backslashes in titles literal.
+    updated, count = re.subn(
         r"<!-- START PUBLICATIONS -->.*<!-- END PUBLICATIONS -->",
-        f"<!-- START PUBLICATIONS -->\n{new_html}\n<!-- END PUBLICATIONS -->",
+        lambda _: block,
         page,
         flags=re.S,
     )
+    if not count:
+        raise UpdateError(f"The publication markers are missing from {path}.")
 
-    with open(HTML_FILE, "w", encoding="utf8") as f:
+    with open(path, "w", encoding="utf8") as f:
         f.write(updated)
 
 
-def main():
-    pubs = fetch_publications()
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Update the publications page from ORCID.")
+    parser.add_argument("--problems-file", default="problems.json")
+    args = parser.parse_args(argv)
 
-    if not pubs:
-        print("No publications found.")
-        return
+    problems = {"error": None, "incomplete": []}
+    try:
+        valid, problems["incomplete"] = split_valid(fetch_publications())
+        if not valid:
+            raise UpdateError("ORCID returned no valid publications.")
+        update_page(build_html(valid))
+        with open(LAST_CHECKED_FILE, "w", encoding="utf8") as f:
+            f.write(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
+        print(f"Updated {len(valid)} publications, left out {len(problems['incomplete'])}.")
+    except UpdateError as e:
+        problems["error"] = str(e)
+        print(f"Error: {e}", file=sys.stderr)
 
-    html = build_html(pubs)
-    update_page(html)
+    with open(args.problems_file, "w", encoding="utf8") as f:
+        json.dump(problems, f, ensure_ascii=False, indent=2)
+    return 1 if problems["error"] else 0
 
-    print(f"Updated {len(pubs)} publications.")
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

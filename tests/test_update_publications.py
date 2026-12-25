@@ -1,3 +1,6 @@
+import json
+import re
+
 import pytest
 import requests
 import update_publications as up
@@ -74,3 +77,68 @@ def test_fetch_raises_when_orcid_is_unreachable(monkeypatch):
     monkeypatch.setattr(up.requests, "get", fail)
     with pytest.raises(up.UpdateError, match="ORCID"):
         up.fetch_publications()
+
+
+PAGE = "top\n<!-- START PUBLICATIONS -->\nold\n<!-- END PUBLICATIONS -->\nbottom"
+
+
+@pytest.mark.parametrize("raw", ["Mining & <Digital>", "Mining &amp; &lt;Digital&gt;"])
+def test_text_is_escaped_once(raw):
+    html = up.build_html([up.pick_version([work(title=raw, journal=raw)])])
+    assert html.count("Mining &amp; &lt;Digital&gt;") == 2
+    assert "&amp;amp;" not in html
+
+
+def test_update_page_keeps_backslashes_and_surroundings(tmp_path):
+    page = tmp_path / "p.html"
+    page.write_text(PAGE, encoding="utf8")
+    up.update_page(r"new \d \1", str(page))
+    text = page.read_text(encoding="utf8")
+    assert r"new \d \1" in text and "old" not in text
+    assert text.startswith("top\n") and text.endswith("\nbottom")
+
+
+def test_update_page_raises_without_markers(tmp_path):
+    page = tmp_path / "p.html"
+    page.write_text("no markers", encoding="utf8")
+    with pytest.raises(up.UpdateError, match="markers"):
+        up.update_page("new", str(page))
+    assert page.read_text(encoding="utf8") == "no markers"
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "publications.html").write_text(PAGE, encoding="utf8")
+    return tmp_path
+
+
+def run_main(site, monkeypatch, pubs):
+    monkeypatch.setattr(up, "fetch_publications", lambda: pubs)
+    code = up.main(["--problems-file", "out.json"])
+    return code, json.loads((site / "out.json").read_text(encoding="utf8"))
+
+
+def test_main_publishes_valid_and_reports_incomplete(site, monkeypatch):
+    pubs = [up.pick_version([work("Good")]), up.pick_version([work("Bad", journal=None)])]
+    code, problems = run_main(site, monkeypatch, pubs)
+    page = (site / "publications.html").read_text(encoding="utf8")
+    assert code == 0 and "Good" in page and "Bad" not in page
+    assert problems["error"] is None
+    assert problems["incomplete"][0]["missing"] == ["journal title"]
+    stamp = (site / "last_checked.txt").read_text(encoding="utf8").strip()
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", stamp)
+
+
+def test_main_leaves_page_unchanged_when_nothing_is_valid(site, monkeypatch):
+    code, problems = run_main(site, monkeypatch, [up.pick_version([work(journal=None)])])
+    assert code == 1
+    assert "no valid publications" in problems["error"]
+    assert len(problems["incomplete"]) == 1
+    assert (site / "publications.html").read_text(encoding="utf8") == PAGE
+    assert not (site / "last_checked.txt").exists()
+
+
+def test_url_query_is_not_corrupted():
+    pub = up.pick_version([work()]) | {"url": "https://x.org/?a=1&copy=2"}
+    assert 'href="https://x.org/?a=1&amp;copy=2"' in up.build_html([pub])
