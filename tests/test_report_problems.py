@@ -133,3 +133,36 @@ def test_main_keeps_issue_open_when_figures_are_outstanding(monkeypatch, tmp_pat
 def test_main_reports_an_unreadable_thumbnails_file(monkeypatch, tmp_path):
     message, _ = run_main(monkeypatch, tmp_path, '{"new": [')
     assert "Thumbnails could not be checked" in message
+
+
+@pytest.fixture
+def reported_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "problems.json").write_text(json.dumps(CLEAN), encoding="utf8")
+    result = {"new": [], "outstanding": 1, "reported": ["2025-a.png"]}
+    (tmp_path / "thumbnails.json").write_text(json.dumps(result), encoding="utf8")
+    return tmp_path / "reported.json"
+
+
+REPORT = ["--run-url", RUN, "--reported-file", "reported.json"]
+
+
+def test_reported_figures_are_remembered_after_the_client_is_told(monkeypatch, reported_file):
+    monkeypatch.setattr(rp, "sync_issue", lambda *a, **k: None)
+    rp.main(REPORT)
+    assert json.loads(reported_file.read_text(encoding="utf8")) == ["2025-a.png"]
+
+
+def test_reported_figures_are_not_remembered_when_telling_fails(monkeypatch, reported_file):
+    def fail(*a, **k): raise RuntimeError("gh failed")
+    monkeypatch.setattr(rp, "sync_issue", fail)
+    with pytest.raises(RuntimeError):
+        rp.main(REPORT)
+    assert not reported_file.exists()
+
+
+def test_nothing_is_remembered_when_thumbnails_were_not_checked(monkeypatch, reported_file, tmp_path):
+    (tmp_path / "thumbnails.json").unlink()
+    monkeypatch.setattr(rp, "sync_issue", lambda *a, **k: None)
+    rp.main(REPORT)
+    assert not reported_file.exists()

@@ -166,24 +166,29 @@ def pub(title, year="2025"):
     ("Why Novels (Don't) Break Through", "2025-why-novels-dont-break-through.png"),
     ("The Goodreads’ ›Mediocre‹", "2025-the-goodreads-mediocre.png"),
     ("Mining &amp; Café", "2025-mining-cafe.png"),
-    ("Newspapers, 1666–1849", "2025-newspapers-1666-1849.png")])
+    ("Newspapers, 1666–1849", "2025-newspapers-1666-1849.png"),
+    ("Kærlighed og Rødgrød på Ærø", "2025-kaerlighed-og-roedgroed-paa-aeroe.png")])
 def test_thumbnail_name(title, name):
     assert up.thumbnail_name(pub(title)) == name
 
 
 def test_long_name_is_cut_between_words():
-    slug = up.thumbnail_name(pub("word " * 40)).removeprefix("2025-").removesuffix(".png")
-    assert len(slug) <= 60 and set(slug.split("-")) == {"word"}
+    name = up.thumbnail_name(pub("word " * 80))
+    assert re.fullmatch(r"2025-word(-word)*-[0-9a-f]{8}\.png", name)
+    assert len(name) <= len("2025-.png") + 120
 
 
 def test_one_very_long_word_still_fits():
-    assert len(up.thumbnail_name(pub("x" * 300))) == len("2025-.png") + 60
+    assert len(up.thumbnail_name(pub("x" * 300))) == len("2025-.png") + 120
 
 
-def test_non_latin_titles_get_distinct_stable_names():
-    first, second = up.thumbnail_name(pub("文学")), up.thumbnail_name(pub("音楽"))
-    assert re.fullmatch(r"2025-[0-9a-f]{8}\.png", first) and first != second
-    assert first == up.thumbnail_name(pub("文学"))
+@pytest.mark.parametrize("first,second", [
+    ("word " * 40 + "Part One", "word " * 40 + "Part Two"), ("文学", "音楽"), ("文学 2", "音楽 2")])
+def test_different_titles_get_distinct_stable_names(first, second):
+    names = [up.thumbnail_name(pub(first)), up.thumbnail_name(pub(second))]
+    assert names[0] != names[1]
+    assert names == [up.thumbnail_name(pub(first)), up.thumbnail_name(pub(second))]
+    assert all(re.fullmatch(r"2025-[a-z0-9-]+\.png", name) for name in names)
 
 
 def add_image(site, name):

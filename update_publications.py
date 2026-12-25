@@ -15,6 +15,8 @@ ORCID = "0000-0002-2434-4268"
 HTML_FILE = "publications.html"
 LAST_CHECKED_FILE = "last_checked.txt"
 THUMBNAILS_DIR = "thumbnails"
+MAX_NAME = 120  # letters in an image's file name, without year and ending
+DANISH = str.maketrans({"æ": "ae", "ø": "oe", "å": "aa"})
 
 API = f"https://pub.orcid.org/v3.0/{ORCID}/works"
 
@@ -146,14 +148,17 @@ def fetch_publications():
 def thumbnail_name(pub):
     """The file name a publication's image must have, e.g. 2025-happily-ever-after.png."""
     title = html.unescape(pub["title"])
-    title_words = re.sub(r"[^\w]+", "-", re.sub("['’]", "", title))
-    plain = unicodedata.normalize("NFKD", title_words)
-    plain = plain.encode("ascii", "ignore").decode().lower()
-    slug = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
-    if len(slug) > 60:
-        # Cut between words where possible.
-        slug = slug[:61].rpartition("-")[0] or slug[:60]
-    slug = slug or hashlib.sha256(title.encode()).hexdigest()[:8]
+    text = re.sub("['’]", "", title).lower().translate(DANISH)
+    letters = unicodedata.normalize("NFKD", re.sub(r"[\W_]+", "-", text))
+    letters = "".join(c for c in letters if not unicodedata.combining(c))
+    slug = re.sub(r"-+", "-", letters.encode("ascii", "ignore").decode()).strip("-")
+    # A name that leaves something out gets a code, so that no other title can share it.
+    if len(slug) > MAX_NAME or not letters.isascii() or not slug:
+        code = hashlib.sha256(title.encode()).hexdigest()[:8]
+        room = MAX_NAME - len(code) - 1
+        if len(slug) > room:
+            slug = slug[:room + 1].rpartition("-")[0] or slug[:room]
+        slug = f"{slug}-{code}".strip("-")
     return f"{pub['year']}-{slug}.png"
 
 

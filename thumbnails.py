@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -11,7 +12,9 @@ import update_publications as up
 from figures import extract_figure, is_paper
 from find_pdf import find_pdf
 
-TIME_LIMIT = 300  # seconds
+TIME_LIMIT = 300  # seconds, for starting new papers
+PAPER_LIMIT = 90  # seconds, for one paper
+WORKER = [sys.executable, os.path.abspath(__file__), "--one"]
 REPORTED_FILE = "reported.json"
 
 
@@ -34,6 +37,19 @@ def make_thumbnail(pub, folder):
     return None
 
 
+def make_separately(pub, folder):
+    """make_thumbnail in its own process, so a hanging site or a crash costs only this paper."""
+    try:
+        done = subprocess.run([*WORKER, str(folder)], input=json.dumps(pub), capture_output=True,
+                              text=True, encoding="utf8", timeout=PAPER_LIMIT)
+    except subprocess.TimeoutExpired:
+        return "checking it took too long"
+    if done.returncode == 0 and done.stdout.strip():
+        return json.loads(done.stdout.splitlines()[-1])
+    print(done.stderr, file=sys.stderr)
+    return "the PDF could not be read"
+
+
 def read_reported(folder):
     """File names the client has already been told about."""
     try:
@@ -44,8 +60,12 @@ def read_reported(folder):
 
 
 def fill(pubs, folder, make=None, clock=time.monotonic):
-    """Try to make every missing image. An existing image is never touched."""
-    make = make or make_thumbnail
+    """Try to make every missing image. An existing image is never touched.
+
+    "reported" in the result is what the client will have been told about once
+    report_problems.py has sent the "new" ones. That script saves it.
+    """
+    make = make or make_separately
     folder = Path(folder)
     folder.mkdir(exist_ok=True)
     reported = read_reported(folder)
@@ -71,14 +91,17 @@ def fill(pubs, folder, make=None, clock=time.monotonic):
             new.append({"title": pub["title"], "file": name, "reason": reason})
 
     told = (reported & outstanding) | {item["file"] for item in new}
-    (folder / REPORTED_FILE).write_text(json.dumps(sorted(told), indent=2) + "\n", encoding="utf8")
-    return {"new": new, "outstanding": len(outstanding)}
+    return {"new": new, "outstanding": len(outstanding), "reported": sorted(told)}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", default="thumbnails.json")
+    parser.add_argument("--one", metavar="FOLDER", help="internal: make one thumbnail, read from stdin")
     args = parser.parse_args(argv)
+    if args.one:
+        print(json.dumps(make_thumbnail(json.load(sys.stdin), Path(args.one))))
+        return 0
     try:
         valid, _ = up.split_valid(up.fetch_publications())
     except up.UpdateError as e:

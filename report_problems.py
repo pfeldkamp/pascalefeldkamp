@@ -92,6 +92,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--problems-file", default="problems.json")
     parser.add_argument("--thumbnails-file", default="thumbnails.json")
+    parser.add_argument("--reported-file", help="where to remember which missing figures were reported")
     parser.add_argument("--status", default="success")
     parser.add_argument("--run-url", required=True)
     parser.add_argument("--test", action="store_true", help="send a test notification")
@@ -104,6 +105,12 @@ def main(argv=None):
     else:
         message = build_message(read_json(args.problems_file), args.status, args.run_url, thumbnails)
     sync_issue(message, run_gh, keep_open=bool(thumbnails and thumbnails["outstanding"]))
+
+    # Only now has the client been told.
+    if thumbnails and args.reported_file:
+        with open(args.reported_file, "w", encoding="utf8") as f:
+            json.dump(thumbnails["reported"], f, indent=2)
+            f.write("\n")
 
 
 if __name__ == "__main__":
