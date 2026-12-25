@@ -155,3 +155,60 @@ def test_urls_cover_all_versions_chosen_first():
     a = work(journal=None, doi="10.1/a") | {"url": {"value": "https://pure.au.dk/1"}}
     pub = up.pick_version([a, work(doi="10.1/b"), work(doi="10.1/b")])
     assert pub["urls"] == ["https://doi.org/10.1/b", "https://doi.org/10.1/a", "https://pure.au.dk/1"]
+
+
+def pub(title, year="2025"):
+    return up.pick_version([work(title, year)])
+
+
+@pytest.mark.parametrize("title,name", [
+    ("Happily Ever After", "2025-happily-ever-after.png"),
+    ("Why Novels (Don't) Break Through", "2025-why-novels-dont-break-through.png"),
+    ("The Goodreads’ ›Mediocre‹", "2025-the-goodreads-mediocre.png"),
+    ("Mining &amp; Café", "2025-mining-cafe.png")])
+def test_thumbnail_name(title, name):
+    assert up.thumbnail_name(pub(title)) == name
+
+
+def test_long_name_is_cut_between_words():
+    slug = up.thumbnail_name(pub("word " * 40)).removeprefix("2025-").removesuffix(".png")
+    assert len(slug) <= 60 and set(slug.split("-")) == {"word"}
+
+
+def test_one_very_long_word_still_fits():
+    assert len(up.thumbnail_name(pub("x" * 300))) == len("2025-.png") + 60
+
+
+def test_non_latin_titles_get_distinct_stable_names():
+    first, second = up.thumbnail_name(pub("文学")), up.thumbnail_name(pub("音楽"))
+    assert re.fullmatch(r"2025-[0-9a-f]{8}\.png", first) and first != second
+    assert first == up.thumbnail_name(pub("文学"))
+
+
+def add_image(site, name):
+    (site / "thumbnails").mkdir(exist_ok=True)
+    (site / "thumbnails" / name).write_bytes(b"png")
+
+
+def test_no_thumbnail_without_folder(site):
+    assert up.find_thumbnail(pub("A Title")) is None
+
+
+def test_uploaded_name_matches_ignoring_case(site):
+    add_image(site, "2025-Happily-Ever-After.PNG")
+    assert up.find_thumbnail(pub("Happily Ever After")) == "2025-Happily-Ever-After.PNG"
+    assert up.find_thumbnail(pub("Happily")) is None
+
+
+def test_entry_with_image(site):
+    add_image(site, "2025-a-title.png")
+    page = up.build_html([pub('A "Title"')])
+    assert '<img src="thumbnails/2025-a-title.png" alt="" loading="lazy">' in page
+    assert 'aria-label="Enlarge figure from A &quot;Title&quot;"' in page
+    assert "thumb-default" not in page
+
+
+def test_entry_without_image_shows_default(site):
+    page = up.build_html([pub("A Title")])
+    assert 'class="thumb thumb-default"' in page
+    assert "<img" not in page and "<button" not in page
