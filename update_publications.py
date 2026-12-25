@@ -12,6 +12,10 @@ HEADERS = {
 }
 
 
+class UpdateError(Exception):
+    """The publications page cannot be updated."""
+
+
 # --- safe navigation helpers ---
 
 def get(d, *keys, default=None):
@@ -27,17 +31,13 @@ def get(d, *keys, default=None):
 
 def safe_year(summary):
     y = get(summary, "publication-date", "year", "value")
-    return str(y) if y else "Unknown"
+    return str(y) if y else ""
 
 def safe_title(summary):
-    return get(summary, "title", "title", "value") or "Untitled"
+    return get(summary, "title", "title", "value") or ""
 
 def normalize_doi(doi):
-    doi = doi.strip()
-    doi = doi.replace("https://doi.org/", "")
-    doi = doi.replace("http://doi.org/", "")
-    doi = doi.replace("doi:", "")
-    return doi
+    return re.sub(r"^(https?://(dx\.)?doi\.org/|doi:)\s*", "", doi.strip(), flags=re.I)
 
 def resolve_url(summary):
     ext_ids = get(summary, "external-ids", "external-id", default=[])
@@ -68,33 +68,61 @@ def safe_journal_title(summary):
     return get(summary, "journal-title", "value") or ""
 
 
-# --- fetching ---
+# --- checking ---
 
-def fetch_publications():
-    r = requests.get(API, headers=HEADERS, timeout=30)
-    r.raise_for_status()
+def missing_fields(pub):
+    """Names of the required fields that are absent or malformed."""
+    checks = {
+        "title": pub["title"].strip(),
+        "year": re.fullmatch(r"[0-9]{4}", pub["year"]),
+        "url": re.match(r"https?://\S", pub["url"], flags=re.I),
+        "type": pub["type"].strip(),
+        "journal title": pub["journal_title"].strip(),
+    }
+    return [name for name, ok in checks.items() if not ok]
 
-    data = r.json()
-    groups = data.get("group", [])
 
-    pubs = []
-
-    for group in groups:
-        summaries = group.get("work-summary", [])
-        if not summaries:
-            continue
-
-        s = summaries[0]
-
-        pubs.append({
+def pick_version(summaries):
+    """ORCID can hold several versions of one work: prefer the first complete one."""
+    versions = [
+        {
             "title": safe_title(s),
             "year": safe_year(s),
             "url": resolve_url(s),
             "type": safe_type(s),
             "journal_title": safe_journal_title(s),
-        })
+        }
+        for s in summaries
+    ]
+    return next((v for v in versions if not missing_fields(v)), versions[0])
 
-    return pubs
+
+def split_valid(pubs):
+    """Separate publishable records from incomplete ones."""
+    valid, incomplete = [], []
+    for pub in pubs:
+        missing = missing_fields(pub)
+        if missing:
+            incomplete.append({"title": pub["title"], "url": pub["url"], "missing": missing})
+        else:
+            valid.append(pub)
+    return valid, incomplete
+
+
+# --- fetching ---
+
+def fetch_publications():
+    try:
+        r = requests.get(API, headers=HEADERS, timeout=30)
+        r.raise_for_status()
+        data = r.json()
+    except requests.RequestException as e:
+        raise UpdateError(f"Could not read publications from ORCID: {e}") from e
+
+    groups = [g["work-summary"] for g in data.get("group", []) if g.get("work-summary")]
+    if not groups:
+        raise UpdateError("ORCID returned no publications.")
+    return [pick_version(summaries) for summaries in groups]
 
 
 # --- rendering ---
