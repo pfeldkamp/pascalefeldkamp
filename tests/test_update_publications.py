@@ -149,3 +149,9 @@ def test_url_query_is_not_corrupted():
 def test_unusable_doi_falls_back_to_record_url(raw):
     record = work(doi=raw) | {"url": {"value": "https://pure.au.dk/1"}}
     assert up.pick_version([record])["url"] == "https://pure.au.dk/1"
+
+
+def test_urls_cover_all_versions_chosen_first():
+    a = work(journal=None, doi="10.1/a") | {"url": {"value": "https://pure.au.dk/1"}}
+    pub = up.pick_version([a, work(doi="10.1/b"), work(doi="10.1/b")])
+    assert pub["urls"] == ["https://doi.org/10.1/b", "https://doi.org/10.1/a", "https://pure.au.dk/1"]

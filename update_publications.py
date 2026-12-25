@@ -101,7 +101,12 @@ def pick_version(summaries):
         }
         for s in summaries
     ]
-    return next((v for v in versions if not missing_fields(v)), versions[0])
+    chosen = next((v for v in versions if not missing_fields(v)), versions[0])
+    # Every version's links, because only some of them may lead to a PDF.
+    links = [chosen["url"]]
+    for summary, version in zip(summaries, versions):
+        links += [version["url"], (get(summary, "url", "value") or "").strip()]
+    return chosen | {"urls": [url for url in dict.fromkeys(links) if url]}
 
 
 def split_valid(pubs):
