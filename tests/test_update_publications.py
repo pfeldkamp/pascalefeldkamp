@@ -165,7 +165,8 @@ def pub(title, year="2025"):
     ("Happily Ever After", "2025-happily-ever-after.png"),
     ("Why Novels (Don't) Break Through", "2025-why-novels-dont-break-through.png"),
     ("The Goodreads’ ›Mediocre‹", "2025-the-goodreads-mediocre.png"),
-    ("Mining &amp; Café", "2025-mining-cafe.png")])
+    ("Mining &amp; Café", "2025-mining-cafe.png"),
+    ("Newspapers, 1666–1849", "2025-newspapers-1666-1849.png")])
 def test_thumbnail_name(title, name):
     assert up.thumbnail_name(pub(title)) == name
 

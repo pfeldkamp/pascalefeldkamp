@@ -146,7 +146,8 @@ def fetch_publications():
 def thumbnail_name(pub):
     """The file name a publication's image must have, e.g. 2025-happily-ever-after.png."""
     title = html.unescape(pub["title"])
-    plain = unicodedata.normalize("NFKD", re.sub("['’]", "", title))
+    title_words = re.sub(r"[^\w]+", "-", re.sub("['’]", "", title))
+    plain = unicodedata.normalize("NFKD", title_words)
     plain = plain.encode("ascii", "ignore").decode().lower()
     slug = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
     if len(slug) > 60:
