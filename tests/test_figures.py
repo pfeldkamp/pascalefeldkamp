@@ -80,6 +80,19 @@ def test_page_wide_figure_stays_whole():
     assert colours(figures.extract_figure(pdf)) == {"red", "blue"}
 
 
+def test_graphic_that_continues_under_the_caption_is_cut_there():
+    # Maps are often drawn larger than the part that shows.
+    pdf = Paper().box((100, 400), (100, 450), "red").text((100, 500), 260, "Figure 1: A map.").bytes()
+    picture = image(figures.extract_figure(pdf))
+    assert picture.height / picture.width == pytest.approx(160 / 300, abs=0.05)
+
+
+def test_frame_around_text_is_not_a_figure():
+    pdf = (Paper().box((40, 550), (60, 450), "red").text((100, 500), 80, PROSE, 150)
+           .text((100, 500), 260, "Figure 1: Not here.").bytes())
+    assert figures.extract_figure(pdf) is None
+
+
 def test_two_part_figure_is_kept_together():
     pdf = (Paper().box((100, 400), (100, 200), "red").text((200, 400), 212, "(a) first", 20)
            .box((100, 400), (245, 345), "blue").text((200, 400), 357, "(b) second", 20)

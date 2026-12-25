@@ -53,12 +53,13 @@ def is_paper(pdf, title):
 def caption_column(caption, blocks, page):
     """The part of the page that belongs to the caption: its text column, or everything."""
     middle = page.width / 2
-    one_column = any(rect.x0 < middle - 40 and rect.x1 > middle + 40 and len(text) > 200
-                     for rect, text in blocks)
+    prose = [rect for rect, text in blocks if len(text) > 200]
+    two_columns = (any(rect.width < middle for rect in prose)
+                   and not any(rect.x0 < middle - 40 and rect.x1 > middle + 40 for rect in prose))
     left, right = 0, page.width
-    if not one_column and caption.x1 < middle + 10:
+    if two_columns and caption.x1 < middle + 10:
         right = middle + 5
-    elif not one_column and caption.x0 > middle - 10:
+    elif two_columns and caption.x0 > middle - 10:
         left = middle - 5
     return pymupdf.Rect(left, 0, right, page.height)
 
@@ -101,6 +102,18 @@ def grow(figure, graphics, blocks):
     return figure
 
 
+def cut_at_caption(caption, graphics, blocks):
+    """For graphics such as maps, whose hidden part runs on under the caption: the part above it."""
+    if not any(g.y0 < caption.y0 - 40 and g.y1 > caption.y0 for g in graphics):
+        return None
+    parts = [pymupdf.Rect(g.x0, g.y0, g.x1, min(g.y1, caption.y0)) for g in graphics if g.y0 < caption.y0]
+    figure = grow(max(parts, key=lambda g: g.y1), parts, blocks)
+    # A frame around running text is not a figure.
+    if any(len(text) > 200 and rect != caption and rect.intersects(figure) for rect, text in blocks):
+        return None
+    return figure if figure.width > 60 and figure.height > 40 else None
+
+
 def figure_area(page):
     """(whether Figure 1's caption is on this page, the figure's rectangle or None)"""
     blocks = [(pymupdf.Rect(b[:4]), b[4]) for b in page.get_text("blocks") if b[6] == 0]
@@ -133,7 +146,7 @@ def figure_area(page):
                 figure += (-3, 0, 3, 3)
             if figure.width > 60 and figure.height > 40:
                 return True, figure & page.rect
-        return True, None
+        return True, cut_at_caption(caption, graphics, blocks)
     return False, None
 
 
