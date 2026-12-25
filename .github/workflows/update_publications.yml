@@ -26,7 +26,7 @@ jobs:
   update:
     if: github.ref == 'refs/heads/main' && !inputs.test_notification
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +36,14 @@ jobs:
 
       - run: pip install requests
 
+      # Allowed to fail: a thumbnail problem must never stop the publication update.
+      - name: Fill in missing thumbnails
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          pip install pymupdf==2.3 pillow==13.0.0
+          python thumbnails.py --output "$RUNNER_TEMP/thumbnails.json"
+
       - name: Update the page
         run: python update_publications.py --problems-file "$RUNNER_TEMP/problems.json"
 
@@ -43,7 +51,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add publications.html last_checked.txt
+          git add publications.html last_checked.txt thumbnails
           git commit -m "Update publications from ORCID"
           git pull --rebase origin main
           git push origin HEAD:main
@@ -71,6 +79,7 @@ jobs:
         run: >
           python report_problems.py
           --problems-file "$RUNNER_TEMP/problems.json"
+          --thumbnails-file "$RUNNER_TEMP/thumbnails.json"
           --status "${{ job.status }}"
           --run-url "$RUN_URL"
 
