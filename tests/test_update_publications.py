@@ -55,7 +55,8 @@ def test_split_valid_keeps_url_of_untitled_record():
 
 @pytest.mark.parametrize("raw", [
     "10.1/x", "https://doi.org/10.1/x", "http://dx.doi.org/10.1/x",
-    "https://dx.doi.org/10.1/x", "doi:10.1/x", "DOI: 10.1/x"])
+    "https://dx.doi.org/10.1/x", "doi:10.1/x", "DOI: 10.1/x",
+    "doi.org/10.1/x", "https://www.doi.org/10.1/x", "DOI 10.1/x"])
 def test_doi_formats(raw):
     assert up.normalize_doi(raw) == "10.1/x"
 
@@ -142,3 +143,9 @@ def test_main_leaves_page_unchanged_when_nothing_is_valid(site, monkeypatch):
 def test_url_query_is_not_corrupted():
     pub = up.pick_version([work()]) | {"url": "https://x.org/?a=1&copy=2"}
     assert 'href="https://x.org/?a=1&amp;copy=2"' in up.build_html([pub])
+
+
+@pytest.mark.parametrize("raw", [" ", "not a doi"])
+def test_unusable_doi_falls_back_to_record_url(raw):
+    record = work(doi=raw) | {"url": {"value": "https://pure.au.dk/1"}}
+    assert up.pick_version([record])["url"] == "https://pure.au.dk/1"

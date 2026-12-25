@@ -44,20 +44,20 @@ def safe_title(summary):
     return get(summary, "title", "title", "value") or ""
 
 def normalize_doi(doi):
-    return re.sub(r"^(https?://(dx\.)?doi\.org/|doi:)\s*", "", doi.strip(), flags=re.I)
+    """The bare DOI, whatever prefix it was stored with, or "" if there is none."""
+    match = re.search(r"10\.[\d.]+/\S+", doi)
+    return match[0] if match else ""
 
 def resolve_url(summary):
     ext_ids = get(summary, "external-ids", "external-id", default=[])
 
-    doi = None
-
     if isinstance(ext_ids, list):
         for ext in ext_ids:
             if (ext.get("external-id-type") or "").lower() == "doi":
-                doi = ext.get("external-id-value")
+                doi = normalize_doi(ext.get("external-id-value") or "")
                 if doi:
                     # return immediately: DOI is absolute priority
-                    return f"https://doi.org/{normalize_doi(doi)}"
+                    return f"https://doi.org/{doi}"
 
     # fallback 1: ORCID/PURE canonical URL
     url = get(summary, "url", "value")

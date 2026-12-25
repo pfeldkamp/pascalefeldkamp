@@ -58,8 +58,8 @@ jobs:
           SITE: https://pfeldkamp.github.io/pascalefeldkamp
         run: |
           expected=$(cat last_checked.txt)
-          for _ in $(seq 40); do
-            live=$(curl -fsS "$SITE/last_checked.txt?t=$(date +%s)" || true)
+          while [ "$SECONDS" -lt 1200 ]; do
+            live=$(curl -fsS --max-time 20 "$SITE/last_checked.txt?t=$(date +%s)" || true)
             if [ "$live" = "$expected" ]; then echo "Live."; exit 0; fi
             sleep 30
           done
