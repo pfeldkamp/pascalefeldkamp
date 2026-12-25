@@ -87,6 +87,13 @@ def test_graphic_that_continues_under_the_caption_is_cut_there():
     assert picture.height / picture.width == pytest.approx(160 / 300, abs=0.05)
 
 
+def test_labels_beside_a_cut_graphic_are_kept():
+    pdf = (Paper().box((100, 300), (100, 450), "red").text((295, 400), 150, "Bergen", 20, (0, 1, 0))
+           .text((100, 500), 260, "Figure 1: A map.").bytes())
+    narrow = Paper().box((100, 300), (100, 450), "red").text((100, 500), 260, "Figure 1: A map.").bytes()
+    assert image(figures.extract_figure(pdf)).width > image(figures.extract_figure(narrow)).width
+
+
 def test_frame_around_text_is_not_a_figure():
     pdf = (Paper().box((40, 550), (60, 450), "red").text((100, 500), 80, PROSE, 150)
            .text((100, 500), 260, "Figure 1: Not here.").bytes())
@@ -151,3 +158,27 @@ def test_encrypted_pdf():
     ("Anything", "?!", False)])
 def test_is_paper(printed, title, ok):
     assert figures.is_paper(Paper().text((50, 545), 60, printed).bytes(), title) is ok
+
+
+CONTENTS = "Contents\nAnother Paper ........ 3\nFraming the Canon ........ 14\nLast One ........ 30"
+
+
+@pytest.mark.parametrize("pages", [
+    [CONTENTS, "Another Paper"],
+    [PROSE * 4 + "as shown in Framing the Canon"],
+    ["Framing the Canon"] + ["text"] * 100])
+def test_volumes_and_mentions_are_not_the_paper(pages):
+    paper = Paper()
+    for i, text in enumerate(pages):
+        (paper if i == 0 else paper.page()).text((50, 545), 60, text, 700)
+    assert figures.is_paper(paper.bytes(), "Framing the Canon") is False
+
+
+def test_cover_page_before_the_paper_is_accepted():
+    pdf = Paper().text((50, 545), 60, "Downloaded from a library").page().text((50, 545), 60, "Framing the Canon")
+    assert figures.is_paper(pdf.bytes(), "Framing the Canon") is True
+
+
+def test_scattered_title_words_are_not_a_title():
+    text = "We use sentiment models. Our analysis covers many texts. This is good for literary studies."
+    assert figures.is_paper(Paper().text((50, 545), 60, text).bytes(), "Sentiment Analysis for Literary Texts") is False

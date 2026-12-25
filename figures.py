@@ -9,6 +9,8 @@ from PIL import Image, ImageChops
 
 MAX_WIDTH = 1000  # pixels
 MAX_ZOOM = 200 / 72  # 200 dpi
+MAX_PAGES = 100  # anything longer is a whole volume, not a paper
+TITLE_WITHIN = 500  # letters from the top of the page; real papers stay under 250
 
 CAPTION = re.compile(r"\s*(figure|fig\.?|abbildung|abb\.?)\s*1(?!\.?\d)", re.I)
 # A sentence such as "Figure 1 shows ..." is running text, not a caption.
@@ -32,20 +34,35 @@ def squash(text):
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKD", text).lower())
 
 
+def words(text):
+    text = re.sub(r"-\s*\n\s*", "", text)  # words split over two lines
+    return re.findall(r"\w+", unicodedata.normalize("NFKD", text).lower())
+
+
+def is_contents_page(text):
+    """Whether the page lists several titles with page numbers, as in a proceedings volume."""
+    return len(re.findall(r"(?:\.\s?){4,}\s*\d+\s*$", text, flags=re.M)) >= 2
+
+
 def is_paper(pdf, title):
-    """Whether the title is printed on the first pages."""
+    """Whether this is the paper itself: its title is printed at the top of one of the first pages."""
     doc = open_pdf(pdf)
     wanted = squash(title)
-    if doc is None or not wanted:
+    if doc is None or not wanted or len(doc) > MAX_PAGES:
         return False
-    pages = [doc[i].get_text() for i in range(min(3, len(doc)))]
-    if wanted in squash("".join(pages)):
-        return True
-    # ORCID and the PDF can order the words differently.
-    words = [squash(word) for word in title.split()]
-    words = [word for word in words if word]
-    tops = [squash(page)[:1500] for page in pages]
-    return len(words) >= 4 and any(all(word in top for word in words) for top in tops)
+    title_words = words(title)
+    for page in list(doc)[:3]:
+        text = page.get_text()
+        if is_contents_page(text):
+            continue
+        if 0 <= squash(text).find(wanted) <= TITLE_WITHIN:
+            return True
+        # ORCID and the PDF can order the words differently.
+        top = words(text[:2 * TITLE_WITHIN])
+        span = len(title_words) + 2
+        if len(title_words) >= 4 and any(set(title_words) <= set(top[i:i + span]) for i in range(len(top))):
+            return True
+    return False
 
 
 # --- the first figure ---
@@ -102,7 +119,17 @@ def grow(figure, graphics, blocks):
     return figure
 
 
-def cut_at_caption(caption, graphics, blocks):
+def add_labels(figure, caption, blocks, column):
+    """Include axis labels and the like: short text in the column that touches the figure."""
+    for rect, text in blocks:
+        if (rect != caption and len(text) < 80 and not PART_LABEL.match(text)
+                and rect.x0 >= column.x0 - 5 and rect.x1 <= column.x1 + 5
+                and rect.intersects(figure + (-12, -12, 12, 12))):
+            figure |= rect
+    return figure
+
+
+def cut_at_caption(caption, graphics, blocks, column):
     """For graphics such as maps, whose hidden part runs on under the caption: the part above it."""
     if not any(g.y0 < caption.y0 - 40 and g.y1 > caption.y0 for g in graphics):
         return None
@@ -111,6 +138,8 @@ def cut_at_caption(caption, graphics, blocks):
     # A frame around running text is not a figure.
     if any(len(text) > 200 and rect != caption and rect.intersects(figure) for rect, text in blocks):
         return None
+    figure = add_labels(figure, caption, blocks, column)
+    figure.y1 = min(figure.y1, caption.y0)
     return figure if figure.width > 60 and figure.height > 40 else None
 
 
@@ -132,12 +161,7 @@ def figure_area(page):
             if distance > 70:
                 continue
             figure = grow(nearest, side, blocks)
-            # Axis labels and the like are text that touches the figure.
-            for rect, label in blocks:
-                if (rect != caption and len(label) < 80 and not PART_LABEL.match(label)
-                        and rect.x0 >= column.x0 - 5 and rect.x1 <= column.x1 + 5
-                        and rect.intersects(figure + (-12, -12, 12, 12))):
-                    figure |= rect
+            figure = add_labels(figure, caption, blocks, column)
             if is_above:
                 figure.y1 = min(figure.y1, caption.y0)
                 figure += (-3, -3, 3, 0)
@@ -146,7 +170,7 @@ def figure_area(page):
                 figure += (-3, 0, 3, 3)
             if figure.width > 60 and figure.height > 40:
                 return True, figure & page.rect
-        return True, cut_at_caption(caption, graphics, blocks)
+        return True, cut_at_caption(caption, graphics, blocks, column)
     return False, None
 
 
