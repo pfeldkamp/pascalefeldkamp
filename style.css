@@ -124,3 +124,80 @@ a.black-link {
 img.rounded-corners {
     border-radius: 50%;
 }
+
+/* Publication thumbnails */
+.pub {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+}
+
+.pub-text {
+    min-width: 0; /* lets long titles wrap */
+}
+
+.thumb {
+    flex: none;
+    position: relative;
+    width: 1cm;
+    height: 1cm;
+    padding: 0;
+    border: 1px solid #ddd;
+    background: white;
+}
+
+.thumb-default {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #f5f6f4;
+}
+
+button.thumb {
+    cursor: zoom-in;
+}
+
+button.thumb:hover,
+button.thumb:focus-visible {
+    border-color: #00ff00;
+    outline: none;
+}
+
+/* A larger, invisible area that is easier to tap */
+button.thumb::before {
+    content: "";
+    position: absolute;
+    inset: -5px;
+}
+
+/* No "copy" tooltip here */
+button.thumb::after,
+button.thumb:active::after {
+    content: none;
+}
+
+.thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+#thumb-zoom {
+    position: fixed;
+    z-index: 10;
+    padding: 8px;
+    border: 2px solid #00ff00;
+    background: white;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.27);
+    pointer-events: none;
+}
+
+/* Opened by tapping: a tap on the figure closes it instead of reaching a link below */
+#thumb-zoom.tapped {
+    pointer-events: auto;
+}
+
+#thumb-zoom img {
+    display: block;
+}

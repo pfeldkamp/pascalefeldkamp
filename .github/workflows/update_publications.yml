@@ -26,7 +26,7 @@ jobs:
   update:
     if: github.ref == 'refs/heads/main' && !inputs.test_notification
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -36,14 +36,26 @@ jobs:
 
       - run: pip install requests
 
+      - name: Set the commit author
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # Allowed to fail: a thumbnail problem must never stop the publication update.
+      - name: Fill in missing thumbnails
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          pip install pymupdf==2.3 pillow==13.0.0
+          python thumbnails.py --output "$RUNNER_TEMP/thumbnails.json"
+
       - name: Update the page
         run: python update_publications.py --problems-file "$RUNNER_TEMP/problems.json"
 
       - name: Commit and push
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add publications.html last_checked.txt
+          mkdir -p thumbnails
+          git add publications.html last_checked.txt thumbnails
           git commit -m "Update publications from ORCID"
           git pull --rebase origin main
           git push origin HEAD:main
@@ -67,12 +79,27 @@ jobs:
           exit 1
 
       - name: Report problems
+        id: report
         if: ${{ !cancelled() }}
         run: >
           python report_problems.py
           --problems-file "$RUNNER_TEMP/problems.json"
+          --thumbnails-file "$RUNNER_TEMP/thumbnails.json"
+          --reported-file thumbnails/reported.json
           --status "${{ job.status }}"
           --run-url "$RUN_URL"
+
+      # Saved only after the client was told, so that no missing figure goes unmentioned.
+      - name: Remember which missing figures were reported
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        run: |
+          git rebase --abort 2>/dev/null || true
+          [ -f thumbnails/reported.json ] || exit 0
+          git add thumbnails/reported.json
+          git diff --cached --quiet -- thumbnails/reported.json && exit 0
+          git commit -m "Remember reported thumbnails" -- thumbnails/reported.json
+          git pull --rebase --autostash origin main
+          git push origin HEAD:main
 
   test-notification:
     if: github.ref == 'refs/heads/main' && inputs.test_notification

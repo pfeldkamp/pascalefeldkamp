@@ -1,8 +1,11 @@
 import argparse
+import hashlib
 import html
 import json
+import os
 import re
 import sys
+import unicodedata
 from collections import defaultdict
 from datetime import datetime, timezone
 
@@ -11,6 +14,9 @@ import requests
 ORCID = "0000-0002-2434-4268"
 HTML_FILE = "publications.html"
 LAST_CHECKED_FILE = "last_checked.txt"
+THUMBNAILS_DIR = "thumbnails"
+MAX_NAME = 120  # letters in an image's file name, without year and ending
+DANISH = str.maketrans({"æ": "ae", "ø": "oe", "å": "aa"})
 
 API = f"https://pub.orcid.org/v3.0/{ORCID}/works"
 
@@ -101,7 +107,12 @@ def pick_version(summaries):
         }
         for s in summaries
     ]
-    return next((v for v in versions if not missing_fields(v)), versions[0])
+    chosen = next((v for v in versions if not missing_fields(v)), versions[0])
+    # Every version's links, because only some of them may lead to a PDF.
+    links = [chosen["url"]]
+    for summary, version in zip(summaries, versions):
+        links += [version["url"], (get(summary, "url", "value") or "").strip()]
+    return chosen | {"urls": [url for url in dict.fromkeys(links) if url]}
 
 
 def split_valid(pubs):
@@ -132,11 +143,49 @@ def fetch_publications():
     return [pick_version(summaries) for summaries in groups]
 
 
+# --- thumbnails ---
+
+def thumbnail_name(pub):
+    """The file name a publication's image must have, e.g. 2025-happily-ever-after.png."""
+    title = html.unescape(pub["title"])
+    text = re.sub("['’]", "", title).lower().translate(DANISH)
+    letters = unicodedata.normalize("NFKD", re.sub(r"[\W_]+", "-", text))
+    letters = "".join(c for c in letters if not unicodedata.combining(c))
+    slug = re.sub(r"-+", "-", letters.encode("ascii", "ignore").decode()).strip("-")
+    # A name that leaves something out gets a code, so that no other title can share it.
+    if len(slug) > MAX_NAME or not letters.isascii() or not slug:
+        code = hashlib.sha256(title.encode()).hexdigest()[:8]
+        room = MAX_NAME - len(code) - 1
+        if len(slug) > room:
+            slug = slug[:room + 1].rpartition("-")[0] or slug[:room]
+        slug = f"{slug}-{code}".strip("-")
+    return f"{pub['year']}-{slug}.png"
+
+
+def find_thumbnail(pub, folder=THUMBNAILS_DIR):
+    """The publication's image file in the folder, ignoring case, or None."""
+    try:
+        files = os.listdir(folder)
+    except FileNotFoundError:
+        return None
+    wanted = thumbnail_name(pub)
+    return next((name for name in sorted(files) if name.lower() == wanted), None)
+
+
 # --- rendering ---
 
 def escape_text(value):
     """Escape for HTML once, even if ORCID already holds escaped text."""
     return html.escape(html.unescape(value))
+
+
+def thumbnail_html(pub, emoji):
+    name = find_thumbnail(pub)
+    if name is None:
+        return f'<div class="thumb thumb-default" aria-hidden="true">{emoji.strip()}</div>'
+    return (f'<button type="button" class="thumb" aria-expanded="false" '
+            f'aria-label="Enlarge figure from {escape_text(pub["title"])}">'
+            f'<img src="{THUMBNAILS_DIR}/{html.escape(name)}" alt="" loading="lazy"></button>')
 
 
 def build_html(publications):
@@ -184,11 +233,14 @@ def build_html(publications):
 
             parts.append(f"""
 <div class="row">
-    <div class="col-md-10 mx-auto">
+    <div class="col-md-10 mx-auto pub">
+        {thumbnail_html(pub, use_emoji)}
+        <div class="pub-text">
         <h6> {use_emoji}{title_html}</h6>
         <p class="description opacity-8" style="margin-left: 30px;">
         {year}. {link}
         </p>
+        </div>
     </div>
 </div>
 """)

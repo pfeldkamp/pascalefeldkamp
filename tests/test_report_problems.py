@@ -1,3 +1,7 @@
+import json
+
+import pytest
+
 import report_problems as rp
 
 URL = "https://github.com/run/1"
@@ -66,7 +70,7 @@ def test_clean_run_without_an_issue_changes_nothing():
 
 def test_test_mode_sends_only_the_test_message(monkeypatch):
     sent = []
-    monkeypatch.setattr(rp, "sync_issue", lambda message, gh: sent.append(message))
+    monkeypatch.setattr(rp, "sync_issue", lambda message, gh, **_: sent.append(message))
     rp.main(["--test", "--run-url", URL])
     assert len(sent) == 1
     assert "@pfeldkamp This is a test of the publication update emails. No action is needed." in sent[0]
@@ -74,6 +78,91 @@ def test_test_mode_sends_only_the_test_message(monkeypatch):
 
 def test_missing_problems_file_on_failure_is_reported(monkeypatch, tmp_path):
     sent = []
-    monkeypatch.setattr(rp, "sync_issue", lambda message, gh: sent.append(message))
+    monkeypatch.setattr(rp, "sync_issue", lambda message, gh, **_: sent.append(message))
     rp.main(["--problems-file", str(tmp_path / "none.json"), "--status", "failure", "--run-url", URL])
     assert "could not be published" in sent[0]
+
+
+RUN = "https://github.com/o/r/actions/runs/1"
+
+
+def test_new_missing_figures_are_listed():
+    item = {"title": "A Title", "file": "2025-a-title.png", "reason": "no open PDF was found"}
+    msg = rp.build_message(CLEAN, "success", RUN, {"new": [item], "outstanding": 1})
+    assert "@pfeldkamp" in msg and "**A Title**" in msg
+    assert "`2025-a-title.png`" in msg and "no open PDF was found" in msg
+    assert "https://github.com/o/r/upload/main/thumbnails" in msg
+
+
+def test_already_reported_figures_send_nothing():
+    assert rp.build_message(CLEAN, "success", RUN, {"new": [], "outstanding": 3}) is None
+
+
+def test_unfinished_thumbnail_step_is_reported():
+    msg = rp.build_message(CLEAN, "success", RUN, None)
+    assert "Thumbnails could not be checked this week." in msg
+
+
+def test_orcid_failure_is_reported_once():
+    msg = rp.build_message({"error": "ORCID is down", "incomplete": []}, "failure", RUN, None)
+    assert "Thumbnails could not" not in msg
+
+
+def test_issue_stays_open_while_figures_are_missing():
+    gh = FakeGh("7\n")
+    rp.sync_issue(None, gh, keep_open=True)
+    assert not (gh.did("close") or gh.did("comment") or gh.did("create"))
+
+
+def run_main(monkeypatch, tmp_path, thumbnails):
+    (tmp_path / "problems.json").write_text(json.dumps(CLEAN), encoding="utf8")
+    (tmp_path / "thumbnails.json").write_text(thumbnails, encoding="utf8")
+    sent = []
+    monkeypatch.setattr(rp, "sync_issue", lambda message, gh, keep_open=False: sent.append((message, keep_open)))
+    rp.main(["--problems-file", str(tmp_path / "problems.json"),
+             "--thumbnails-file", str(tmp_path / "thumbnails.json"), "--run-url", RUN])
+    return sent[0]
+
+
+@pytest.mark.parametrize("outstanding,keep_open", [(3, True), (0, False)])
+def test_main_keeps_issue_open_when_figures_are_outstanding(monkeypatch, tmp_path, outstanding, keep_open):
+    result = json.dumps({"new": [], "outstanding": outstanding})
+    assert run_main(monkeypatch, tmp_path, result) == (None, keep_open)
+
+
+def test_main_reports_an_unreadable_thumbnails_file(monkeypatch, tmp_path):
+    message, _ = run_main(monkeypatch, tmp_path, '{"new": [')
+    assert "Thumbnails could not be checked" in message
+
+
+@pytest.fixture
+def reported_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "problems.json").write_text(json.dumps(CLEAN), encoding="utf8")
+    result = {"new": [], "outstanding": 1, "reported": ["2025-a.png"]}
+    (tmp_path / "thumbnails.json").write_text(json.dumps(result), encoding="utf8")
+    return tmp_path / "reported.json"
+
+
+REPORT = ["--run-url", RUN, "--reported-file", "reported.json"]
+
+
+def test_reported_figures_are_remembered_after_the_client_is_told(monkeypatch, reported_file):
+    monkeypatch.setattr(rp, "sync_issue", lambda *a, **k: None)
+    rp.main(REPORT)
+    assert json.loads(reported_file.read_text(encoding="utf8")) == ["2025-a.png"]
+
+
+def test_reported_figures_are_not_remembered_when_telling_fails(monkeypatch, reported_file):
+    def fail(*a, **k): raise RuntimeError("gh failed")
+    monkeypatch.setattr(rp, "sync_issue", fail)
+    with pytest.raises(RuntimeError):
+        rp.main(REPORT)
+    assert not reported_file.exists()
+
+
+def test_nothing_is_remembered_when_thumbnails_were_not_checked(monkeypatch, reported_file, tmp_path):
+    (tmp_path / "thumbnails.json").unlink()
+    monkeypatch.setattr(rp, "sync_issue", lambda *a, **k: None)
+    rp.main(REPORT)
+    assert not reported_file.exists()

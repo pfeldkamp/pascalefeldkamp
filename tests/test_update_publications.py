@@ -149,3 +149,72 @@ def test_url_query_is_not_corrupted():
 def test_unusable_doi_falls_back_to_record_url(raw):
     record = work(doi=raw) | {"url": {"value": "https://pure.au.dk/1"}}
     assert up.pick_version([record])["url"] == "https://pure.au.dk/1"
+
+
+def test_urls_cover_all_versions_chosen_first():
+    a = work(journal=None, doi="10.1/a") | {"url": {"value": "https://pure.au.dk/1"}}
+    pub = up.pick_version([a, work(doi="10.1/b"), work(doi="10.1/b")])
+    assert pub["urls"] == ["https://doi.org/10.1/b", "https://doi.org/10.1/a", "https://pure.au.dk/1"]
+
+
+def pub(title, year="2025"):
+    return up.pick_version([work(title, year)])
+
+
+@pytest.mark.parametrize("title,name", [
+    ("Happily Ever After", "2025-happily-ever-after.png"),
+    ("Why Novels (Don't) Break Through", "2025-why-novels-dont-break-through.png"),
+    ("The Goodreads’ ›Mediocre‹", "2025-the-goodreads-mediocre.png"),
+    ("Mining &amp; Café", "2025-mining-cafe.png"),
+    ("Newspapers, 1666–1849", "2025-newspapers-1666-1849.png"),
+    ("Kærlighed og Rødgrød på Ærø", "2025-kaerlighed-og-roedgroed-paa-aeroe.png")])
+def test_thumbnail_name(title, name):
+    assert up.thumbnail_name(pub(title)) == name
+
+
+def test_long_name_is_cut_between_words():
+    name = up.thumbnail_name(pub("word " * 80))
+    assert re.fullmatch(r"2025-word(-word)*-[0-9a-f]{8}\.png", name)
+    assert len(name) <= len("2025-.png") + 120
+
+
+def test_one_very_long_word_still_fits():
+    assert len(up.thumbnail_name(pub("x" * 300))) == len("2025-.png") + 120
+
+
+@pytest.mark.parametrize("first,second", [
+    ("word " * 40 + "Part One", "word " * 40 + "Part Two"), ("文学", "音楽"), ("文学 2", "音楽 2")])
+def test_different_titles_get_distinct_stable_names(first, second):
+    names = [up.thumbnail_name(pub(first)), up.thumbnail_name(pub(second))]
+    assert names[0] != names[1]
+    assert names == [up.thumbnail_name(pub(first)), up.thumbnail_name(pub(second))]
+    assert all(re.fullmatch(r"2025-[a-z0-9-]+\.png", name) for name in names)
+
+
+def add_image(site, name):
+    (site / "thumbnails").mkdir(exist_ok=True)
+    (site / "thumbnails" / name).write_bytes(b"png")
+
+
+def test_no_thumbnail_without_folder(site):
+    assert up.find_thumbnail(pub("A Title")) is None
+
+
+def test_uploaded_name_matches_ignoring_case(site):
+    add_image(site, "2025-Happily-Ever-After.PNG")
+    assert up.find_thumbnail(pub("Happily Ever After")) == "2025-Happily-Ever-After.PNG"
+    assert up.find_thumbnail(pub("Happily")) is None
+
+
+def test_entry_with_image(site):
+    add_image(site, "2025-a-title.png")
+    page = up.build_html([pub('A "Title"')])
+    assert '<img src="thumbnails/2025-a-title.png" alt="" loading="lazy">' in page
+    assert 'aria-label="Enlarge figure from A &quot;Title&quot;"' in page
+    assert "thumb-default" not in page
+
+
+def test_entry_without_image_shows_default(site):
+    page = up.build_html([pub("A Title")])
+    assert 'class="thumb thumb-default"' in page
+    assert "<img" not in page and "<button" not in page
