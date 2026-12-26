@@ -1,0 +1,28 @@
+name: Check that the monthly update ran
+
+# Separate from the update itself, which cannot report that it never started.
+on:
+  schedule:
+    - cron: "0 6 5 * *" # the 5th of every month, four days after the update
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python check_updates.py --repo-url "$REPO_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
