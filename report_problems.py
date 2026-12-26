@@ -20,7 +20,7 @@ def build_message(problems, status, run_url, thumbnails=NO_THUMBNAIL_PROBLEMS):
     parts = []
 
     if problems["error"]:
-        parts.append(f"The website was not updated this week: {problems['error']}")
+        parts.append(f"The website was not updated this month: {problems['error']}")
     elif status != "success":
         parts.append("The publication update could not be published to the website.")
 
@@ -37,13 +37,13 @@ def build_message(problems, status, run_url, thumbnails=NO_THUMBNAIL_PROBLEMS):
 
     if thumbnails is None:
         if not problems["error"]:  # the same error stops both steps: one mention is enough
-            parts.append("Thumbnails could not be checked this week.")
+            parts.append("Thumbnails could not be checked this month.")
     elif thumbnails["new"]:
         upload = run_url.split("/actions/")[0] + "/upload/main/thumbnails"
         lines = [
             "These publications have no figure on the website yet. If you would like one, "
             f"upload a PNG with exactly the file name shown, here: {upload}. "
-            "It appears after the next weekly update.",
+            "It appears after the next monthly update.",
             "",
         ]
         for item in thumbnails["new"]:
@@ -52,7 +52,7 @@ def build_message(problems, status, run_url, thumbnails=NO_THUMBNAIL_PROBLEMS):
 
     if not parts:
         return None
-    return "\n\n".join([f"{CLIENT} The weekly publication update needs attention.",
+    return "\n\n".join([f"{CLIENT} The monthly publication update needs attention.",
                         *parts, f"Details: {run_url}"])
 
 

@@ -1,8 +1,8 @@
-name: Update Publications from ORCID
+name: Monthly publication update
 
 on:
   schedule:
-    - cron: "0 0 * * 1" # every Monday at midnight UTC
+    - cron: "0 0 1 * *" # the 1st of every month at midnight UTC
   workflow_dispatch:
     inputs:
       test_notification:
@@ -15,7 +15,7 @@ permissions:
   pages: write
   issues: write
 
-concurrency: update-publications
+concurrency: monthly-publications
 
 env:
   GH_TOKEN: ${{ github.token }}
