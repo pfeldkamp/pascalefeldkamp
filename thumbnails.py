@@ -73,7 +73,7 @@ def fill(pubs, folder, make=None, clock=time.monotonic):
 
     start = clock()
     new, outstanding = [], set(missing)
-    # New papers first, so that ones that fail every week cannot use up the time.
+    # New papers first, so that ones that fail every month cannot use up the time.
     for name in sorted(missing, key=lambda name: name in reported):
         if clock() - start > TIME_LIMIT:
             print("Time is up. The rest is tried in the next run.")

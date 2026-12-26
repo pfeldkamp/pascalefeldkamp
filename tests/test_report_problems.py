@@ -100,7 +100,7 @@ def test_already_reported_figures_send_nothing():
 
 def test_unfinished_thumbnail_step_is_reported():
     msg = rp.build_message(CLEAN, "success", RUN, None)
-    assert "Thumbnails could not be checked this week." in msg
+    assert "Thumbnails could not be checked this month." in msg
 
 
 def test_orcid_failure_is_reported_once():

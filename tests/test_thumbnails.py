@@ -38,7 +38,7 @@ def folder(tmp_path):
 
 
 def fill(pubs, folder, make, **options):
-    """One weekly run in which the client is told about the result."""
+    """One monthly run in which the client is told about the result."""
     result = thumbnails.fill(pubs, folder, make, **options)
     (folder / "reported.json").write_text(json.dumps(result["reported"]), encoding="utf8")
     return result
